@@ -14,16 +14,20 @@ self.onmessage = async (e) => {
       transcriber = await pipeline(
         "automatic-speech-recognition",
         HF_REPO,
-        { dtype: "q8", device: "wasm" }
+        {
+          device: "wasm",
+          dtype: "q8",
+          subfolder: "",
+          model_file_name: "model.onnx"
+        }
       );
       self.postMessage({ type: "ready" });
     }
+
     if (type === "transcribe" && transcriber) {
       const out = await transcriber(audio, {
         chunk_length_s: 20,
-        stride_length_s: 3,
-        language: "sid",
-        task: "transcribe"
+        stride_length_s: 3
       });
       self.postMessage({ type: "result", text: out.text || "" });
     }
