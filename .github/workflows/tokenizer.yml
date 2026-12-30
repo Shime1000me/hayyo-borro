@@ -1,0 +1,28 @@
+name: Generate tokenizer.json
+
+on:
+  workflow_dispatch:
+
+jobs:
+  make-tokenizer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install transformers
+        run: pip install transformers huggingface_hub
+      - name: Generate and upload tokenizer.json
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python - <<'EOF'
+          import os
+          from transformers import AutoTokenizer
+          from huggingface_hub import HfApi
+          tok = AutoTokenizer.from_pretrained("Shime1000me/hayyo-borro-onnx")
+          tok.save_pretrained("tok")
+          api = HfApi(token=os.environ["HF_TOKEN"])
+          api.upload_folder(repo_id="Shime1000me/hayyo-borro-onnx", folder_path="tok")
+          print("tokenizer.json uploaded")
+          EOF
