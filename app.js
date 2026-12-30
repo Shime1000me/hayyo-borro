@@ -54,46 +54,60 @@ function startTimer() {
   }, 1000);
 }
 
-// Force decode + resample to 16 kHz mono + normalize (same on Chrome & Telegram)
+// Decode -> mono -> linear resample to 16kHz -> peak normalize
 async function decodeTo16kMono(blob) {
   const arrayBuffer = await blob.arrayBuffer();
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   const tmpCtx = new AudioCtx();
-
   const decoded = await tmpCtx.decodeAudioData(arrayBuffer);
   tmpCtx.close();
 
+  // Mix down to mono at original sample rate
+  const channels = decoded.numberOfChannels;
+  const srcLen = decoded.length;
+  const mono = new Float32Array(srcLen);
+
+  for (let c = 0; c < channels; c++) {
+    const data = decoded.getChannelData(c);
+    for (let i = 0; i < srcLen; i++) {
+      mono[i] += data[i] / channels;
+    }
+  }
+
+  // Linear interpolation resample to 16000 Hz
   const targetRate = 16000;
-  const length = Math.ceil(decoded.duration * targetRate);
-  const offline = new OfflineAudioContext(1, length, targetRate);
+  const srcRate = decoded.sampleRate;
+  const ratio = srcRate / targetRate;
+  const outLen = Math.floor(srcLen / ratio);
+  const out = new Float32Array(outLen);
 
-  const src = offline.createBufferSource();
-  src.buffer = decoded;
-  src.connect(offline.destination);
-  src.start(0);
+  for (let i = 0; i < outLen; i++) {
+    const pos = i * ratio;
+    const idx = Math.floor(pos);
+    const frac = pos - idx;
+    const a = mono[idx] || 0;
+    const b = mono[idx + 1] || a;
+    out[i] = a + (b - a) * frac;
+  }
 
-  const rendered = await offline.startRendering();
-  const audio = new Float32Array(rendered.getChannelData(0));
-
-  // Peak normalize
+  // Gentle peak normalize
   let peak = 0;
-  for (let i = 0; i < audio.length; i++) {
-    const v = Math.abs(audio[i]);
+  for (let i = 0; i < outLen; i++) {
+    const v = Math.abs(out[i]);
     if (v > peak) peak = v;
   }
   if (peak > 0) {
     const gain = 0.95 / peak;
-    for (let i = 0; i < audio.length; i++) audio[i] *= gain;
+    for (let i = 0; i < outLen; i++) out[i] *= gain;
   }
 
-  return audio;
+  return out;
 }
 
 async function startRecording() {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
 
-    // Pick a consistent supported mimeType
     let mimeType = "";
     if (MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) {
       mimeType = "audio/webm;codecs=opus";
@@ -101,7 +115,10 @@ async function startRecording() {
       mimeType = "audio/mp4";
     }
 
-    mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+    mediaRecorder = mimeType
+      ? new MediaRecorder(stream, { mimeType })
+      : new MediaRecorder(stream);
+
     audioChunks = [];
 
     mediaRecorder.ondataavailable = (ev) => {
@@ -109,7 +126,7 @@ async function startRecording() {
     };
 
     mediaRecorder.onstop = async () => {
-      stream.getTracks().forEach(t => t.stop());
+      stream.getTracks().forEach((t) => t.stop());
       clearTimeout(recTimeout);
       resetTimer();
 
@@ -117,7 +134,9 @@ async function startRecording() {
       recBtn.disabled = true;
 
       try {
-        const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType || "audio/webm" });
+        const blob = new Blob(audioChunks, {
+          type: mediaRecorder.mimeType || "audio/webm"
+        });
         const audio = await decodeTo16kMono(blob);
         worker.postMessage({ type: "transcribe", audio }, [audio.buffer]);
       } catch (err) {
