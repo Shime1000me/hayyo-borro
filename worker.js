@@ -31,15 +31,23 @@ self.onmessage = async (e) => {
         stride_length_s: 3
       });
 
-      let text = out.text || "";
+      const raw = out.text || "";
 
-      // Remove language tag [SID] and clean extra spaces
-      text = text
-        .replace(/\[SID\]/gi, "")
-        .replace(/\[PAD\]|<pad>/gi, "")
-        .replace(/\|/g, " ")
-        .replace(/\s+/g, " ")
-        .trim();
+      // 1. Split words on '|' BEFORE removing spaces
+      const words = raw.split("|");
+
+      // 2. Clean each word (remove tags/pads and join characters)
+      const cleanedWords = words
+        .map((w) =>
+          w
+            .replace(/\[SID\]/gi, "")
+            .replace(/\[PAD\]|<pad>/gi, "")
+            .replace(/\s+/g, "")
+        )
+        .filter((w) => w.length > 0);
+
+      // 3. Join words with a single space
+      const text = cleanedWords.join(" ").trim();
 
       self.postMessage({ type: "result", text });
     }
