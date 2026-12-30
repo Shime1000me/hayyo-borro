@@ -1,0 +1,54 @@
+name: Fix CTC tokenizer
+
+on:
+  workflow_dispatch:
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install tokenizers huggingface_hub
+
+      - env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python - <<'EOF'
+          import os, json
+          from huggingface_hub import hf_hub_download, HfApi
+          from tokenizers import Tokenizer, models, pre_tokenizers, decoders
+
+          repo = "Shime1000me/hayyo-borro-onnx"
+          vocab_path = hf_hub_download(repo_id=repo, filename="vocab.json")
+          vocab = json.load(open(vocab_path, "r", encoding="utf-8"))
+
+          pad_token = "[PAD]" if "[PAD]" in vocab else ("<pad>" if "<pad>" in vocab else list(vocab.keys())[0])
+          delim_token = "|" if "|" in vocab else " "
+          unk_token = "<unk>" if "<unk>" in vocab else ("[UNK]" if "[UNK]" in vocab else pad_token)
+
+          tok = Tokenizer(models.WordLevel(vocab=vocab, unk_token=unk_token))
+          tok.pre_tokenizer = pre_tokenizers.Whitespace()
+          tok.decoder = decoders.CTC(
+              pad_token=pad_token,
+              word_delimiter_token=delim_token,
+              cleanup=True
+          )
+
+          os.makedirs("tok_out", exist_ok=True)
+          tok.save("tok_out/tokenizer.json")
+
+          tc_path = hf_hub_download(repo_id=repo, filename="tokenizer_config.json")
+          tc = json.load(open(tc_path, "r", encoding="utf-8"))
+          tc["pad_token"] = pad_token
+          tc["word_delimiter_token"] = delim_token
+
+          with open("tok_out/tokenizer_config.json", "w", encoding="utf-8") as f:
+              json.dump(tc, f, ensure_ascii=False, indent=2)
+
+          api = HfApi(token=os.environ["HF_TOKEN"])
+          api.upload_folder(repo_id=repo, folder_path="tok_out", path_in_repo=".")
+          print("CTC tokenizer uploaded ✅")
+          EOF
