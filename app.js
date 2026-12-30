@@ -14,7 +14,8 @@ let recTimeout = null;
 let timerInterval = null;
 let seconds = 0;
 
-const worker = new Worker("worker.js", { type: "module" });
+// Cache-bust worker so Telegram drops the old cached version
+const worker = new Worker("worker.js?v=3", { type: "module" });
 worker.postMessage({ type: "load" });
 
 worker.onmessage = (e) => {
@@ -54,33 +55,30 @@ function startTimer() {
   }, 1000);
 }
 
-// Decode -> mono -> linear resample to 16kHz -> peak normalize
-async function decodeTo16kMono(blob) {
-  const arrayBuffer = await blob.arrayBuffer();
-  const AudioCtx = window.AudioContext || window.webkitAudioContext;
-  const tmpCtx = new AudioCtx();
-  const decoded = await tmpCtx.decodeAudioData(arrayBuffer);
-  tmpCtx.close();
+// Keep Chrome's exact 16k behavior; resample only if WebView ignored sampleRate
+function ensure16kMono(audioBuffer) {
+  if (audioBuffer.sampleRate === 16000) {
+    return audioBuffer.getChannelData(0);
+  }
 
-  // Mix down to mono at original sample rate
-  const channels = decoded.numberOfChannels;
-  const srcLen = decoded.length;
+  const targetRate = 16000;
+  const srcRate = audioBuffer.sampleRate;
+  const ratio = srcRate / targetRate;
+  const channels = audioBuffer.numberOfChannels;
+  const srcLen = audioBuffer.length;
+
+  // Mix to mono
   const mono = new Float32Array(srcLen);
-
   for (let c = 0; c < channels; c++) {
-    const data = decoded.getChannelData(c);
+    const data = audioBuffer.getChannelData(c);
     for (let i = 0; i < srcLen; i++) {
       mono[i] += data[i] / channels;
     }
   }
 
-  // Linear interpolation resample to 16000 Hz
-  const targetRate = 16000;
-  const srcRate = decoded.sampleRate;
-  const ratio = srcRate / targetRate;
+  // Linear resample to 16000 Hz
   const outLen = Math.floor(srcLen / ratio);
   const out = new Float32Array(outLen);
-
   for (let i = 0; i < outLen; i++) {
     const pos = i * ratio;
     const idx = Math.floor(pos);
@@ -89,18 +87,6 @@ async function decodeTo16kMono(blob) {
     const b = mono[idx + 1] || a;
     out[i] = a + (b - a) * frac;
   }
-
-  // Gentle peak normalize
-  let peak = 0;
-  for (let i = 0; i < outLen; i++) {
-    const v = Math.abs(out[i]);
-    if (v > peak) peak = v;
-  }
-  if (peak > 0) {
-    const gain = 0.95 / peak;
-    for (let i = 0; i < outLen; i++) out[i] *= gain;
-  }
-
   return out;
 }
 
@@ -130,14 +116,26 @@ async function startRecording() {
       clearTimeout(recTimeout);
       resetTimer();
 
-      statusEl.textContent = "Transcribing on-device…";
-      recBtn.disabled = true;
-
       try {
         const blob = new Blob(audioChunks, {
           type: mediaRecorder.mimeType || "audio/webm"
         });
-        const audio = await decodeTo16kMono(blob);
+        const arrayBuffer = await blob.arrayBuffer();
+
+        let audioCtx;
+        try {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+        } catch {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+
+        const decoded = await audioCtx.decodeAudioData(arrayBuffer);
+        const audio = ensure16kMono(decoded);
+
+        try { await audioCtx.close(); } catch {}
+
+        statusEl.textContent = "Transcribing on-device…";
+        recBtn.disabled = true;
         worker.postMessage({ type: "transcribe", audio }, [audio.buffer]);
       } catch (err) {
         statusEl.textContent = "Audio error: " + (err?.message || err);
