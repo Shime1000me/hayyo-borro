@@ -1,4 +1,4 @@
- import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.0';
+import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.0';
 
 env.allowRemoteModels = true;
 env.allowLocalModels = false;
@@ -33,7 +33,7 @@ self.onmessage = async (e) => {
 
       const raw = out.text || "";
 
-      // Split words on '|' if model emitted delimiters
+      // Split words on '|' only (no syllable regex)
       const words = raw.split("|");
 
       const cleanedWords = words
@@ -45,7 +45,6 @@ self.onmessage = async (e) => {
         )
         .filter((w) => w.length > 0);
 
-      // Join only at '|' boundaries; do NOT syllable-chop with regex
       const text = cleanedWords.join(" ").trim();
 
       self.postMessage({ type: "result", text });
