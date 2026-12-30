@@ -1,4 +1,4 @@
-import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.0';
+ import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.0';
 
 env.allowRemoteModels = true;
 env.allowLocalModels = false;
@@ -33,10 +33,9 @@ self.onmessage = async (e) => {
 
       const raw = out.text || "";
 
-      // 1. Split words on '|'
+      // Split words on '|' if model emitted delimiters
       const words = raw.split("|");
 
-      // 2. Clean each word
       const cleanedWords = words
         .map((w) =>
           w
@@ -46,15 +45,8 @@ self.onmessage = async (e) => {
         )
         .filter((w) => w.length > 0);
 
-      let text = cleanedWords.join(" ").trim();
-
-      // 3. Fallback: if no spaces at all, try a gentle split before vowel clusters
-      if (text && !text.includes(" ")) {
-        text = text
-          .replace(/([aeiou])(?=[bcdfghjklmnpqrstvwxyz]{1,3}[aeiou])/gi, "$1 ")
-          .replace(/\s+/g, " ")
-          .trim();
-      }
+      // Join only at '|' boundaries; do NOT syllable-chop with regex
+      const text = cleanedWords.join(" ").trim();
 
       self.postMessage({ type: "result", text });
     }
