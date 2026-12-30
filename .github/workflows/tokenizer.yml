@@ -10,9 +10,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install transformers
+      - name: Install
         run: pip install transformers huggingface_hub
-      - name: Generate and upload tokenizer.json
+      - name: Force build tokenizer.json
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
@@ -20,9 +20,18 @@ jobs:
           import os
           from transformers import AutoTokenizer
           from huggingface_hub import HfApi
-          tok = AutoTokenizer.from_pretrained("Shime1000me/hayyo-borro-onnx")
-          tok.save_pretrained("tok")
+
+          # ForceFastTokenizer generation from vocab.json/tokenizer_config.json
+          tok = AutoTokenizer.from_pretrained("Shime1000me/hayyo-borro-onnx", use_fast=True)
+          tok.save_pretrained("tok_out")
+          print("Local files:", os.listdir("tok_out"))
+
+          # Upload explicitly to root
           api = HfApi(token=os.environ["HF_TOKEN"])
-          api.upload_folder(repo_id="Shime1000me/hayyo-borro-onnx", folder_path="tok")
-          print("tokenizer.json uploaded")
+          api.upload_folder(
+              repo_id="Shime1000me/hayyo-borro-onnx",
+              folder_path="tok_out",
+              path_in_repo="."
+          )
+          print("Uploaded tokenizer.json to root ✅")
           EOF
