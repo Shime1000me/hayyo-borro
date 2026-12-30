@@ -1,0 +1,65 @@
+name: Convert model to INT8 ONNX
+
+on:
+  workflow_dispatch:
+
+env:
+  SOURCE_MODEL: badrex/Ethio-ASR-multilingual-94M
+  TARGET_REPO: Shime1000me/hayyo-borro-onnx
+
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install packages
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install "optimum-onnx[onnxruntime]" huggingface_hub
+
+      - name: Export to ONNX
+        run: optimum-cli export onnx --model "$SOURCE_MODEL" --task automatic-speech-recognition sidaama_onnx
+
+      - name: Quantize to INT8
+        run: |
+          cat > quantize.py <<'EOF'
+          import shutil, pathlib
+          from onnxruntime.quantization import quantize_dynamic, QuantType
+
+          src = pathlib.Path("sidaama_onnx")
+          dst = pathlib.Path("sidaama_int8")
+          dst.mkdir(exist_ok=True)
+
+          quantize_dynamic(src / "model.onnx", dst / "model.onnx",
+                           op_types_to_quantize=["MatMul"], weight_type=QuantType.QInt8)
+
+          for f in src.glob("*.json"):
+              shutil.copy(f, dst)
+
+          (dst / "README.md").write_text(
+              "Converted to ONNX and quantized to INT8 from "
+              "https://huggingface.co/badrex/Ethio-ASR-multilingual-94M "
+              "by Badr M. Abdullah and the Ethio-ASR team (built on AfriHuBERT).\n\n"
+              "License: see the original model card. Until confirmed, treat as "
+              "CC BY-NC-SA 4.0: https://creativecommons.org/licenses/by-nc-sa/4.0/\n"
+          )
+          print("INT8 size:", round((dst / "model.onnx").stat().st_size / 1e6), "MB")
+          EOF
+          python quantize.py
+
+      - name: Upload to Hugging Face
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python - <<'EOF'
+          import os
+          from huggingface_hub import HfApi
+          api = HfApi(token=os.environ["HF_TOKEN"])
+          repo = os.environ["TARGET_REPO"]
+          api.create_repo(repo, exist_ok=True)
+          api.upload_folder(repo_id=repo, folder_path="sidaama_int8")
+          print("Uploaded to https://huggingface.co/" + repo)
+          EOF
