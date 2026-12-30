@@ -12,20 +12,16 @@ self.onmessage = async (e) => {
 
   try {
     if (type === "load") {
-      // Your model.onnx is already INT8 quantized.
-      // Use dtype "fp32" so transformers.js requests model.onnx directly
-      // instead of looking for model_quantized.onnx / model.onnx_quantized.onnx.
       transcriber = await pipeline(
         "automatic-speech-recognition",
         HF_REPO,
         {
           device: "wasm",
-          dtype: "fp32",
-          subfolder: "",
-          model_file_name: "model.onnx"
+          dtype: "fp32",           // empty suffix
+          subfolder: "",           // repo root
+          model_file_name: "model" // base name, no .onnx
         }
       );
-
       self.postMessage({ type: "ready" });
     }
 
@@ -34,7 +30,6 @@ self.onmessage = async (e) => {
         chunk_length_s: 20,
         stride_length_s: 3
       });
-
       self.postMessage({ type: "result", text: out.text || "" });
     }
   } catch (err) {
