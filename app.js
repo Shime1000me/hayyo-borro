@@ -54,10 +54,54 @@ function startTimer() {
   }, 1000);
 }
 
+// Force decode + resample to 16 kHz mono + normalize (same on Chrome & Telegram)
+async function decodeTo16kMono(blob) {
+  const arrayBuffer = await blob.arrayBuffer();
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  const tmpCtx = new AudioCtx();
+
+  const decoded = await tmpCtx.decodeAudioData(arrayBuffer);
+  tmpCtx.close();
+
+  const targetRate = 16000;
+  const length = Math.ceil(decoded.duration * targetRate);
+  const offline = new OfflineAudioContext(1, length, targetRate);
+
+  const src = offline.createBufferSource();
+  src.buffer = decoded;
+  src.connect(offline.destination);
+  src.start(0);
+
+  const rendered = await offline.startRendering();
+  const audio = new Float32Array(rendered.getChannelData(0));
+
+  // Peak normalize
+  let peak = 0;
+  for (let i = 0; i < audio.length; i++) {
+    const v = Math.abs(audio[i]);
+    if (v > peak) peak = v;
+  }
+  if (peak > 0) {
+    const gain = 0.95 / peak;
+    for (let i = 0; i < audio.length; i++) audio[i] *= gain;
+  }
+
+  return audio;
+}
+
 async function startRecording() {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    mediaRecorder = new MediaRecorder(stream);
+
+    // Pick a consistent supported mimeType
+    let mimeType = "";
+    if (MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) {
+      mimeType = "audio/webm;codecs=opus";
+    } else if (MediaRecorder.isTypeSupported("audio/mp4")) {
+      mimeType = "audio/mp4";
+    }
+
+    mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
     audioChunks = [];
 
     mediaRecorder.ondataavailable = (ev) => {
@@ -69,15 +113,17 @@ async function startRecording() {
       clearTimeout(recTimeout);
       resetTimer();
 
-      const blob = new Blob(audioChunks, { type: "audio/webm" });
-      const arrayBuffer = await blob.arrayBuffer();
-      const audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
-      const decoded = await audioCtx.decodeAudioData(arrayBuffer);
-      const audio = decoded.getChannelData(0);
-
       statusEl.textContent = "Transcribing on-device…";
       recBtn.disabled = true;
-      worker.postMessage({ type: "transcribe", audio });
+
+      try {
+        const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType || "audio/webm" });
+        const audio = await decodeTo16kMono(blob);
+        worker.postMessage({ type: "transcribe", audio }, [audio.buffer]);
+      } catch (err) {
+        statusEl.textContent = "Audio error: " + (err?.message || err);
+        recBtn.disabled = false;
+      }
     };
 
     mediaRecorder.start();
