@@ -1,0 +1,43 @@
+name: Create Wav2Vec2 tokenizer.json
+
+on:
+  workflow_dispatch:
+
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install tokenizers transformers huggingface_hub
+      - env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python - <<'EOF'
+          import os, json
+          from huggingface_hub import hf_hub_download, HfApi
+          from tokenizers import Tokenizer
+          from tokenizers.models import WordLevel
+          from tokenizers.pre_tokenizers import Whitespace
+
+          repo = "Shime1000me/hayyo-borro-onnx"
+          vocab_path = hf_hub_download(repo_id=repo, filename="vocab.json")
+          vocab = json.load(open(vocab_path, "r", encoding="utf-8"))
+
+          # Build a fast WordLevel tokenizer for Wav2Vec2 CTC
+          tok = Tokenizer(WordLevel(vocab=vocab, unk_token="<unk>"))
+          tok.pre_tokenizer = Whitespace()
+
+          os.makedirs("tok_out", exist_ok=True)
+          tok.save("tok_out/tokenizer.json")
+          print("Created tokenizer.json, size:", os.path.getsize("tok_out/tokenizer.json"))
+
+          api = HfApi(token=os.environ["HF_TOKEN"])
+          api.upload_file(
+              path_or_fileobj="tok_out/tokenizer.json",
+              path_in_repo="tokenizer.json",
+              repo_id=repo
+          )
+          print("Uploaded tokenizer.json to repo root ✅")
+          EOF
