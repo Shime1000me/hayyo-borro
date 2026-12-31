@@ -14,8 +14,8 @@ let recTimeout = null;
 let timerInterval = null;
 let seconds = 0;
 
-// Cache-bust worker so Telegram drops old cached worker.js
-const worker = new Worker("worker.js?v=5", { type: "module" });
+// Cache-bust worker
+const worker = new Worker("worker.js?v=6", { type: "module" });
 worker.postMessage({ type: "load" });
 
 worker.onmessage = (e) => {
@@ -31,9 +31,8 @@ worker.onmessage = (e) => {
     resultEl.style.display = "block";
     copyBtn.style.display = "block";
     recBtn.disabled = false;
-
-    // Shows raw for debugging; can remove later
-    statusEl.textContent = "RAW: " + JSON.stringify(raw);
+    statusEl.textContent = "Done. Edit and copy.";
+    console.log("RAW:", JSON.stringify(raw));
   }
 
   if (type === "error") {
@@ -59,7 +58,6 @@ function startTimer() {
   }, 1000);
 }
 
-// Ensure 16 kHz mono for both Chrome and Telegram
 function ensure16kMono(audioBuffer) {
   if (audioBuffer.sampleRate === 16000) {
     return audioBuffer.getChannelData(0);
