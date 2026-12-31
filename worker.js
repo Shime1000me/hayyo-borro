@@ -8,70 +8,55 @@ const REVISION = "77eb67811760aebfd56c1734bd1dc3feb520ac64";
 
 let transcriber = null;
 
-// Smart cleaner for both Chrome (with '|') and Telegram (missing '|')
 function cleanTranscript(raw) {
-  const s = (raw || "")
-    .replace(/\[(PAD|SID|UNK)\]/gi, "")
-    .replace(/<pad>/gi, "")
-    .trim();
-
+  const s = (raw || "").trim();
   if (!s) return "";
 
-  // Case 1: Delimiter '|' exists -> exact Chrome behavior
-  if (s.includes("|")) {
-    return s
-      .split("|")
-      .map((w) => w.replace(/\s+/g, "").replace(/(.)\1+/g, "$1"))
-      .filter(Boolean)
-      .join(" ");
+  const tokens = s.split(/\s+/).filter(Boolean);
+
+  // If already normal spaced text (e.g. CTC tokenizer output), keep spaces
+  const hasCtcArtifacts =
+    /\[(PAD|SID|UNK)\]|<pad>/i.test(s) || s.includes("|");
+  const isCharSpaced = tokens.length > 1 && tokens.every((t) => t.length === 1);
+
+  if (!hasCtcArtifacts && !isCharSpaced) {
+    return tokens.join(" ");
   }
 
-  const parts = s.split(/\s+/).filter(Boolean);
+  // Greedy CTC decode:
+  // - [PAD] resets repeat state (keeps real double letters: l [PAD] l -> ll)
+  // - duplicate token without [PAD] collapses
+  // - '|' becomes a word space
+  let out = "";
+  let prev = null;
 
-  // Case 2: Character-spaced tokens without '|' (e.g. "h a w a l l e")
-  if (parts.length > 1 && parts.every((x) => x.length === 1)) {
-    let joined = parts.join("").replace(/(.)\1+/g, "$1");
-    return splitSidamaWords(joined);
-  }
+  for (const tok of tokens) {
+    const key = tok.toUpperCase();
 
-  // Case 3: Telegram stripped spaces completely (e.g. "hawallekeerunnidaggini")
-  if (parts.length === 1) {
-    let word = parts[0].replace(/(.)\1+/g, "$1");
-    return splitSidamaWords(word);
-  }
+    if (
+      key === "[PAD]" ||
+      key === "<PAD>" ||
+      key === "[SID]" ||
+      key === "[UNK]" ||
+      key === "<UNK>"
+    ) {
+      prev = null;
+      continue;
+    }
 
-  // Case 4: Already normally spaced (CTC tokenizer)
-  return parts.join(" ");
-}
+    if (tok === "|") {
+      if (out && !out.endsWith(" ")) out += " ";
+      prev = null;
+      continue;
+    }
 
-// Fallback heuristics ONLY for missing '|' (Telegram), based on Sidama word patterns
-function splitSidamaWords(word) {
-  if (word.includes(" ")) return word;
-
-  // Common Sidama word endings / prefixes to gently separate glued words
-  const patterns = [
-    /(hawallee?)(keerunn?i)(daggini)/i,
-    /(maganoho)(galatu)(ikkosi)/i,
-    /(keerella?)(keesshshitinonni)/i,
-    /(keerunni)(daggini)/i,
-    /(galatu)(ikkosi)/i
-  ];
-
-  for (const re of patterns) {
-    if (re.test(word)) {
-      return word.replace(re, (...m) => m.slice(1).filter(Boolean).join(" "));
+    if (tok !== prev) {
+      out += tok;
+      prev = tok;
     }
   }
 
-  // General soft fallback: split before common Sidama endings/starts
-  return word
-    .replace(/([aeiou])(?=(kk|dd|nn|ll|ss|tt|bb|mm|sh|ch)[aeiou])/gi, "$1 ")
-    .replace(/(hawallee?)(?=keer)/gi, "$1 ")
-    .replace(/(keerunn?i)(?=dagg)/gi, "$1 ")
-    .replace(/(maganoho)(?=galat)/gi, "$1 ")
-    .replace(/(galatu)(?=ikk)/gi, "$1 ")
-    .replace(/\s+/g, " ")
-    .trim();
+  return out.replace(/\s+/g, " ").trim();
 }
 
 self.onmessage = async (e) => {
