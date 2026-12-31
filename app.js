@@ -14,24 +14,28 @@ let recTimeout = null;
 let timerInterval = null;
 let seconds = 0;
 
-// Cache-bust worker so Telegram drops the old cached version
-const worker = new Worker("worker.js?v=3", { type: "module" });
+// Cache-bust worker so Telegram drops old cached worker.js
+const worker = new Worker("worker.js?v=5", { type: "module" });
 worker.postMessage({ type: "load" });
 
 worker.onmessage = (e) => {
-  const { type, text, error } = e.data;
+  const { type, text, raw, error } = e.data;
 
   if (type === "ready") {
     statusEl.textContent = "";
     recBtn.disabled = false;
   }
+
   if (type === "result") {
     resultEl.value = text;
     resultEl.style.display = "block";
     copyBtn.style.display = "block";
     recBtn.disabled = false;
-    statusEl.textContent = "Done. Edit and copy.";
+
+    // Shows raw for debugging; can remove later
+    statusEl.textContent = "RAW: " + JSON.stringify(raw);
   }
+
   if (type === "error") {
     statusEl.textContent = "Error: " + error;
     recBtn.disabled = false;
@@ -55,7 +59,7 @@ function startTimer() {
   }, 1000);
 }
 
-// Keep Chrome's exact 16k behavior; resample only if WebView ignored sampleRate
+// Ensure 16 kHz mono for both Chrome and Telegram
 function ensure16kMono(audioBuffer) {
   if (audioBuffer.sampleRate === 16000) {
     return audioBuffer.getChannelData(0);
@@ -67,7 +71,6 @@ function ensure16kMono(audioBuffer) {
   const channels = audioBuffer.numberOfChannels;
   const srcLen = audioBuffer.length;
 
-  // Mix to mono
   const mono = new Float32Array(srcLen);
   for (let c = 0; c < channels; c++) {
     const data = audioBuffer.getChannelData(c);
@@ -76,7 +79,6 @@ function ensure16kMono(audioBuffer) {
     }
   }
 
-  // Linear resample to 16000 Hz
   const outLen = Math.floor(srcLen / ratio);
   const out = new Float32Array(outLen);
   for (let i = 0; i < outLen; i++) {
@@ -87,6 +89,7 @@ function ensure16kMono(audioBuffer) {
     const b = mono[idx + 1] || a;
     out[i] = a + (b - a) * frac;
   }
+
   return out;
 }
 
